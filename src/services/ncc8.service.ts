@@ -20,6 +20,7 @@ import {
   Resource,
   ResourceConfigService,
   ResourceKey,
+  describeCron,
   isValidCron,
 } from './resource-config.service';
 import * as dayjs from 'dayjs';
@@ -507,7 +508,10 @@ export class Ncc8Service {
             defaultValue: prefill[key] ?? this.cfg.get(key),
             textarea: (RESOURCES[key] as Resource).textarea ?? false,
           },
-          `${RESOURCES[key].desc} · ${o ? `đã đổi bởi ${o.updated_by}` : 'mặc định'}`,
+          `${RESOURCES[key].desc} · ${o ? `đã đổi bởi ${o.updated_by}` : 'mặc định'}` +
+            (key.endsWith('_cron')
+              ? `\nHiện tại: ${describeCron(this.cfg.get(key))}`
+              : ''),
         );
       }
       const components = new ButtonBuilder()
@@ -615,7 +619,10 @@ export class Ncc8Service {
         }
         await this.cfg.set(key, value, by);
         this.logger.log(`[config] set ${key}=${value} by=${payload.user_id}`);
-        lines.push(`✅ ${key} = ${value}`);
+        lines.push(
+          `✅ ${key} = ${value}` +
+            (key.endsWith('_cron') ? `\n   → ${describeCron(value)}` : ''),
+        );
         sheetChanged ||= key.startsWith('sheet_');
       }
 

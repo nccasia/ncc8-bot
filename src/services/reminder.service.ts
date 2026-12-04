@@ -15,6 +15,7 @@ import { Ncc8Service } from './ncc8.service';
 import {
   ResourceConfigService,
   TZ,
+  describeCron,
   isValidCron,
 } from './resource-config.service';
 
@@ -141,17 +142,10 @@ export class ReminderService implements OnApplicationBootstrap {
     if (!list.length) return 'Chưa có lịch nhắc nào. Thêm: *ncc8 remind add';
     return list
       .map((r) => {
-        let next = '?';
-        try {
-          next = new CronJob(r.cron, () => {}, null, false, TZ)
-            .nextDate()
-            .toFormat('HH:mm dd/MM');
-        } catch {
-          next = 'cron lỗi';
-        }
         return (
-          `#${r.id} · ${r.cron} (lần tới ${next}) · kênh ${r.channel}${r.topic ? ` / topic ${r.topic}` : ''}` +
-          `${r.here ? ' · @here' : ''}\n  ${r.text.split('\n')[0]}`
+          `#${r.id} · ${r.cron} → ${describeCron(r.cron)}\n` +
+          `  kênh ${r.channel}${r.topic ? ` / topic ${r.topic}` : ''}${r.here ? ' · @here' : ''}\n` +
+          `  ${r.text.split('\n')[0]}`
         );
       })
       .join('\n');
@@ -189,7 +183,9 @@ export class ReminderService implements OnApplicationBootstrap {
       r ? `Sửa lịch nhắc #${r.id}` : 'Thêm lịch nhắc',
     )
       .setDescription(
-        'Giờ theo cron 6 phần "giây phút giờ ngày tháng thứ", giờ VN. Ví dụ 0 30 20 * * 4 = 20h30 thứ 5.',
+        'Giờ theo cron 6 phần "giây phút giờ ngày tháng thứ", giờ VN (thứ: 0 hoặc 7 = CN, 1 = thứ 2).\n' +
+          'Ví dụ: 0 30 20 * * 4 = 20:30 thứ 5 · 0 0 9 * * 1-5 = 9:00 thứ 2 đến thứ 6 · 0 0 8 1 * * = 8:00 ngày 1 hằng tháng' +
+          (r ? `\nHiện tại: ${describeCron(r.cron)}` : ''),
       )
       .addInputField(`${this.IN}cron`, 'Giờ nhắc (cron)', '0 0 10 * * 5', {
         defaultValue: r?.cron ?? '',
@@ -292,7 +288,9 @@ export class ReminderService implements OnApplicationBootstrap {
     await channel.deleteEphemeral(p.user_id, p.message_id);
     const cmd = await channel.messages.fetch(cmdMsgId).catch(() => null);
     await cmd?.reply({
-      t: `✅ Đã lưu lịch nhắc #${next.id}. Gửi thử: *ncc8 remind test ${next.id}`,
+      t:
+        `✅ Đã lưu lịch nhắc #${next.id}: ${describeCron(next.cron)}\n` +
+        `Gửi thử: *ncc8 remind test ${next.id}`,
     });
   }
 }

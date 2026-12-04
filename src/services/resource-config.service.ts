@@ -125,6 +125,58 @@ export function isValidCron(expr: string) {
   }
 }
 
+const DOW = ['CN', 'thứ 2', 'thứ 3', 'thứ 4', 'thứ 5', 'thứ 6', 'thứ 7', 'CN'];
+const NUM = /^\d+$/;
+const LIST = /^\d+(,\d+)*$/;
+
+// Vietnamese reading of a 6-part cron plus its next runs, e.g.
+// "0 0 20 * * 4" -> "20:00 thứ 5 hằng tuần · lần tới: thứ 5 10/12 20:00, thứ 5 17/12 20:00, ...".
+// Patterns it cannot phrase still get the next runs, which are always exact.
+export function describeCron(expr: string): string {
+  if (!isValidCron(expr)) return 'cron không hợp lệ';
+  const [s, m, h, dom, mon, dow] = expr.trim().split(/\s+/);
+  const pad = (x: string) => x.padStart(2, '0');
+  const every = (x: string) => /^\*\/\d+$/.test(x) && x.slice(2);
+
+  let when = '';
+  if (NUM.test(s) && NUM.test(m) && NUM.test(h)) {
+    when = `${pad(h)}:${pad(m)}${s !== '0' ? `:${pad(s)}` : ''}`;
+  } else if (NUM.test(s) && every(m) && h === '*') {
+    when = `mỗi ${every(m)} phút`;
+  } else if (NUM.test(s) && NUM.test(m) && every(h)) {
+    when = `phút ${m} mỗi ${every(h)} giờ`;
+  }
+
+  let on = '';
+  if (
+    dow !== '*' &&
+    dom === '*' &&
+    /^[0-7](-[0-7])?(,[0-7](-[0-7])?)*$/.test(dow)
+  ) {
+    on = dow
+      .split(',')
+      .map((part) => {
+        const [a, b] = part.split('-').map(Number);
+        return b === undefined ? DOW[a] : `${DOW[a]} đến ${DOW[b]}`;
+      })
+      .join(', ');
+    on += ' hằng tuần';
+  } else if (dow === '*' && dom === '*') {
+    on = 'mỗi ngày';
+  } else if (dow === '*' && LIST.test(dom)) {
+    on = `ngày ${dom.replace(/,/g, ', ')} hằng tháng`;
+  }
+  if (on && mon !== '*')
+    on = LIST.test(mon) ? `${on}, chỉ tháng ${mon.replace(/,/g, ', ')}` : '';
+
+  const phrase = when && on ? `${when} ${on}` : 'lịch tuỳ chỉnh';
+  const next = new CronJob(expr, () => {}, null, false, TZ)
+    .nextDates(3)
+    .map((d) => `${DOW[d.weekday % 7]} ${d.toFormat('dd/MM HH:mm')}`)
+    .join(', ');
+  return `${phrase} · lần tới: ${next}`;
+}
+
 @Injectable()
 export class ResourceConfigService implements OnModuleInit {
   private overrides = new Map<string, ResourceConfig>();
