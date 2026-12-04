@@ -6,8 +6,3 @@ export const COUPLE_LINES: string[] = [
   '🌸 Tuần này sóng NCC8 hồng hơn một chút vì có {a} & {b} 💗',
   '💓 {a} & {b} cùng lên sóng. Kỹ thuật viên nhớ chỉnh mic, đừng để lọt tiếng tim đập nha 💓',
 ];
-
-export const getRandomCoupleLine = (a: string, b: string): string =>
-  COUPLE_LINES[Math.floor(Math.random() * COUPLE_LINES.length)]
-    .replace('{a}', a)
-    .replace('{b}', b);

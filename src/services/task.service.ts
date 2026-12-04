@@ -21,8 +21,6 @@ export class TasksService implements OnApplicationBootstrap {
   ) {
     this.jobs = {
       schedule_cron: () => void this.ncc8Service.sendWorkSchedule(),
-      upload_remind_cron: () => void this.ncc8Service.remindUploadNcc8Audio(),
-      record_remind_cron: () => void this.ncc8Service.remindRecordNcc8Audio(),
     };
   }
 

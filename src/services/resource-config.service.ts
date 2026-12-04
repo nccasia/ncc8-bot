@@ -4,6 +4,7 @@ import { CronJob } from 'cron';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ResourceConfig } from '@app/entities/resource-config.entity';
+import { COUPLE_LINES } from '@app/constants/ncc8-couple-lines';
 
 export type Resource = {
   desc: string;
@@ -17,7 +18,8 @@ export const CONFIG_GROUPS = {
   sheet: 'Sheet lịch',
   kenh: 'Kênh & người nhận',
   chi: 'Req chi',
-  nhac: 'Lịch nhắc',
+  nhac: 'Lịch đăng',
+  chu: 'Câu chữ',
 } as const;
 export type ConfigGroup = keyof typeof CONFIG_GROUPS;
 
@@ -49,23 +51,8 @@ export const RESOURCES = {
   },
   ncc8_channel_id: {
     group: 'kenh',
-    desc: 'Kênh NCC8 (lịch, nhắc record, confession)',
+    desc: 'Kênh NCC8 (đăng lịch tuần, *ncc8 schedule)',
     env: 'NCC8_CHANNEL_ID',
-  },
-  audio_channel_id: {
-    group: 'kenh',
-    desc: 'Kênh nhắc upload audio',
-    env: 'NCC8_AUDIO_CHANNEL_ID',
-  },
-  confession_topic_id: {
-    group: 'kenh',
-    desc: 'Topic nhận confession (trong kênh NCC8)',
-    env: 'CONFESSION_CHANNEL_ID',
-  },
-  req_channel_id: {
-    group: 'kenh',
-    desc: 'Kênh nhận *ncc8 req (kênh thường, không phải topic; bot phải là member)',
-    def: '',
   },
   admin_user_ids: {
     group: 'kenh',
@@ -83,42 +70,40 @@ export const RESOURCES = {
     def: '',
     textarea: true,
   },
-  rate_btv_k: {
+  chi_roles: {
     group: 'chi',
-    desc: 'Hỗ trợ MC + Kịch bản mỗi số (nghìn đồng)',
-    def: '450',
-  },
-  rate_ktv_k: {
-    group: 'chi',
-    desc: 'Hỗ trợ Kỹ thuật mỗi số (nghìn đồng)',
-    def: '300',
+    desc: 'Vai trò được hỗ trợ: "từ khoá cột = đơn giá (nghìn đồng) = nhãn", cách nhau ;. Cột có tiêu đề chứa từ khoá được tính cho vai trò đó',
+    def: 'Biên tập = 450 = MC + Kịch bản; Kỹ thuật = 300 = Kỹ thuật',
+    textarea: true,
   },
   schedule_cron: {
     group: 'nhac',
     desc: 'Giờ đăng lịch tuần. Cron "giây phút giờ ngày tháng thứ", giờ VN (0 0 9 * * 1 = 9h thứ 2)',
     def: '0 0 9 * * 1',
   },
-  upload_remind_cron: {
-    group: 'nhac',
-    desc: 'Giờ nhắc upload audio (0 0 10 * * 5 = 10h thứ 6)',
-    def: '0 0 10 * * 5',
+  schedule_title: {
+    group: 'chu',
+    desc: 'Dòng đầu tin lịch tuần',
+    def: '### Lịch làm việc NCC8 tuần này',
   },
-  upload_remind_text: {
-    group: 'nhac',
-    desc: 'Nội dung nhắc upload audio (gửi kèm @here vào kênh audio)',
-    def: '🔔 Nhắc nhở các bạn NCC8 upload audio cho tuần này nhé!',
+  chi_intro: {
+    group: 'chu',
+    desc: 'Câu mở đầu req chi; {month} = tháng',
+    def: 'Em gửi lại danh sách những thành viên NCC8 nhận hỗ trợ tháng {month} này ạ.',
     textarea: true,
   },
-  record_remind_cron: {
-    group: 'nhac',
-    desc: 'Giờ nhắc record audio (0 0 20 * * 4 = 20h thứ 5)',
-    def: '0 0 20 * * 4',
+  // JSON, edited through their own commands (too big for the 4KB config form)
+  reminders: {
+    desc: 'Lịch nhắc (*ncc8 remind)',
+    def: '[]',
   },
-  record_remind_text: {
-    group: 'nhac',
-    desc: 'Nội dung nhắc record audio (gửi kèm @here vào kênh NCC8)',
-    def: '🔔 Nhắc nhở các bạn NCC8 record audio cho tuần này nhé!',
-    textarea: true,
+  forms: {
+    desc: 'Form người dùng (*ncc8 form)',
+    def: '',
+  },
+  couple_lines: {
+    desc: 'Câu chúc khi vợ chồng cùng lên sóng (*ncc8 text couple_lines)',
+    def: JSON.stringify(COUPLE_LINES),
   },
   schedule_message_id: {
     desc: 'Tin lịch gần nhất bot đăng (channel/message), bot tự ghi',
@@ -180,6 +165,23 @@ export class ResourceConfigService implements OnModuleInit {
       (r.env ? process.env[r.env] : r.def) ??
       ''
     );
+  }
+
+  // Override of any key, including ones no longer in RESOURCES (used to migrate old settings).
+  raw(key: string): string | undefined {
+    return this.overrides.get(key)?.value;
+  }
+
+  json<T>(key: ResourceKey, fallback: T): T {
+    try {
+      return (JSON.parse(this.get(key)) as T) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  setJson(key: ResourceKey, value: unknown, updatedBy: string) {
+    return this.set(key, JSON.stringify(value), updatedBy);
   }
 
   getOverride(key: ResourceKey) {

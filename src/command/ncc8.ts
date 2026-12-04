@@ -3,7 +3,8 @@ import { Logger } from '@nestjs/common';
 import { Command } from '@app/decorators/command.decorator';
 import { CommandMessage } from '@app/command/common/command.abstract';
 import { Ncc8Service } from '@app/services/ncc8.service';
-import { SongRequestService } from '@app/services/song-request.service';
+import { FormsService } from '@app/services/forms.service';
+import { ReminderService } from '@app/services/reminder.service';
 import {
   RESOURCES,
   ResourceConfigService,
@@ -16,41 +17,135 @@ export class InternalScheduleCommand extends CommandMessage {
   constructor(
     private readonly ncc8Service: Ncc8Service,
     private readonly cfg: ResourceConfigService,
-    private readonly songRequest: SongRequestService,
+    private readonly forms: FormsService,
+    private readonly reminders: ReminderService,
   ) {
     super();
   }
 
+  // Subcommand table: execute() and help both read it, so a new command is one entry.
+  private readonly commands: {
+    name: string;
+    usage: string;
+    desc: string;
+    admin?: boolean;
+    ncc8Only?: boolean;
+    run: (args: string[], message: ChannelMessage) => unknown;
+  }[] = [
+    {
+      name: 'schedule',
+      usage: 'schedule [view | sync | delete]',
+      desc: 'Đăng / xem / cập nhật / xoá tin lịch tuần (sync, delete: admin)',
+      ncc8Only: true,
+      run: (args, m) => this.handleSchedule(args[0], m),
+    },
+    {
+      name: 'config',
+      usage: 'config [key value | reset <key>]',
+      desc: 'Sửa tài nguyên: sheet, kênh, vai trò req chi, câu chữ',
+      admin: true,
+      run: (args, m) => this.handleConfig(args, m),
+    },
+    {
+      name: 'chi',
+      usage: 'chi [tháng/năm]',
+      desc: 'Tạo req chi hỗ trợ thành viên theo lịch',
+      admin: true,
+      run: (args, m) => this.ncc8Service.openChiForm(m, args),
+    },
+    {
+      name: 'remind',
+      usage: 'remind [add | edit <id> | del <id> | test <id>]',
+      desc: 'Quản lý lịch nhắc',
+      admin: true,
+      run: (args, m) => this.handleRemind(args, m),
+    },
+    {
+      name: 'form',
+      usage: 'form [add | edit <tên> | del <tên>]',
+      desc: 'Quản lý form (*ncc8 req, *ncc8 confession...)',
+      admin: true,
+      run: (args, m) => this.handleForm(args, m),
+    },
+    {
+      name: 'text',
+      usage: 'text [tên] [add <câu> | del <số>]',
+      desc: 'Sửa danh sách câu bot trả lời ngẫu nhiên',
+      admin: true,
+      run: async (args, m) =>
+        this.reply(await this.forms.text(args, await this.username(m)), m),
+    },
+    {
+      name: 'help',
+      usage: 'help',
+      desc: 'Hiển thị trợ giúp',
+      run: (_, m) => this.handleHelp(m),
+    },
+  ];
+
   async execute(args: string[], message: ChannelMessage) {
-    const command = args[0];
+    const [name, ...rest] = args;
+    const cmd = this.commands.find((c) => c.name === name);
+    if (cmd) {
+      if (cmd.admin && !this.cfg.isAdmin(message.sender_id)) {
+        this.logger.warn(`[${name}] denied user=${message.sender_id}`);
+        return this.reply(
+          `⛔ Chỉ admin mới dùng được lệnh này.\nID của bạn: ${message.sender_id}`,
+          message,
+        );
+      }
+      return cmd.run(rest, message);
+    }
+    const form = name && this.forms.find(name);
+    if (form) await this.forms.open(form, message, rest);
+  }
 
-    switch (command) {
-      case 'schedule':
-        return this.handleSchedule(args[1], message);
+  private async username(message: ChannelMessage) {
+    return message.username || message.sender_id;
+  }
 
-      case 'confession':
-        await this.ncc8Service.openConfessionForm(message);
-        break;
-
-      case 'request':
-      case 'req':
-        await this.songRequest.open(message, args.slice(1));
-        break;
-
-      case 'config':
-        return this.handleConfig(args.slice(1), message);
-
-      case 'chi':
-        if (!this.cfg.isAdmin(message.sender_id)) {
-          return this.reply('⛔ Chỉ admin mới dùng được lệnh này.', message);
-        }
-        await this.ncc8Service.openChiForm(message, args.slice(1));
-        break;
-
-      case 'help':
-        return this.handleHelp(message);
+  private async handleRemind([action, id]: string[], message: ChannelMessage) {
+    switch (action) {
+      case undefined:
+        return this.reply(this.reminders.listText(), message);
+      case 'add':
+        await this.reminders.openEditor(message);
+        return;
+      case 'edit':
+        await this.reminders.openEditor(message, id);
+        return;
+      case 'del':
+        return this.reply(
+          await this.reminders.remove(id, await this.username(message)),
+          message,
+        );
+      case 'test':
+        return this.reply(await this.reminders.test(id), message);
       default:
-        break;
+        return this.reply(
+          '*ncc8 remind [add | edit <id> | del <id> | test <id>]',
+          message,
+        );
+    }
+  }
+
+  private async handleForm([action, name]: string[], message: ChannelMessage) {
+    switch (action) {
+      case undefined:
+        return this.reply(this.forms.listText(), message);
+      case 'add':
+        await this.forms.openEditor(message);
+        return;
+      case 'edit':
+        await this.forms.openEditor(message, name);
+        return;
+      case 'del':
+        return this.reply(
+          await this.forms.remove(name, await this.username(message)),
+          message,
+        );
+      default:
+        return this.reply('*ncc8 form [add | edit <tên> | del <tên>]', message);
     }
   }
 
@@ -118,14 +213,6 @@ export class InternalScheduleCommand extends CommandMessage {
   }
 
   private async handleConfig(args: string[], message: ChannelMessage) {
-    if (!this.cfg.isAdmin(message.sender_id)) {
-      this.logger.warn(`[config] denied user=${message.sender_id}`);
-      return this.reply(
-        `⛔ Chỉ admin mới dùng được lệnh này.\nID của bạn: ${message.sender_id}`,
-        message,
-      );
-    }
-
     if (args[0] !== 'reset') {
       await this.ncc8Service.openConfigForm(message, args);
       return;
@@ -153,26 +240,22 @@ export class InternalScheduleCommand extends CommandMessage {
   }
 
   handleHelp(message: ChannelMessage) {
-    let ncc8PrivateCmd = '';
-    if (message.channel_id === this.cfg.get('ncc8_channel_id')) {
-      ncc8PrivateCmd =
-        `*ncc8 schedule: Nhắc nhở lịch làm việc hàng tuần của NCC8\n` +
-        `*ncc8 schedule view: Xem lịch tuần này (không tag)\n`;
-    }
-    if (this.cfg.isAdmin(message.sender_id)) {
-      ncc8PrivateCmd +=
-        `*ncc8 schedule sync | delete: Cập nhật / xoá tin lịch đã đăng - admin\n` +
-        `*ncc8 config [key value]: Mở form quản lý tài nguyên (sheet, channel...) - admin\n` +
-        `*ncc8 config reset <key>: Đưa tài nguyên về mặc định - admin\n` +
-        `*ncc8 chi [tháng/năm]: Tạo req chi hỗ trợ thành viên theo lịch - admin\n`;
-    }
-    const messageContent =
-      `**Available Commands:**\n` +
-      `*ncc8 confession: Mở form gửi confession đến NCC8 (ẩn danh)\n` +
-      `*ncc8 req [tên bài] [link]: Request bài hát cho NCC8, kèm lời nhắn (hoặc *ncc8 request)\n` +
-      `*ncc8 help: Hiển thị trợ giúp\n` +
-      ncc8PrivateCmd;
-
-    return this.reply(messageContent, message);
+    const isAdmin = this.cfg.isAdmin(message.sender_id);
+    const inNcc8 = message.channel_id === this.cfg.get('ncc8_channel_id');
+    const forms = this.forms
+      .list()
+      .map(
+        (f) =>
+          `*ncc8 ${f.name}: ${f.title}${f.aliases.length ? ` (hoặc ${f.aliases.join(', ')})` : ''}`,
+      );
+    const builtins = this.commands
+      .filter(
+        (c) => (!c.admin || isAdmin) && (!c.ncc8Only || inNcc8 || isAdmin),
+      )
+      .map((c) => `*ncc8 ${c.usage}: ${c.desc}${c.admin ? ' - admin' : ''}`);
+    return this.reply(
+      ['**Available Commands:**', ...forms, ...builtins].join('\n') + '\n',
+      message,
+    );
   }
 }

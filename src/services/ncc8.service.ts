@@ -24,10 +24,31 @@ import {
 } from './resource-config.service';
 import * as dayjs from 'dayjs';
 import * as customParseFormat from 'dayjs/plugin/customParseFormat.js';
-import { getRandomCoupleLine } from '@app/constants/ncc8-couple-lines';
 import { extractMessage } from '@app/utils/message';
 
 dayjs.extend(customParseFormat);
+
+export const pick = (list: string[]) =>
+  list[Math.floor(Math.random() * list.length)] ?? '';
+
+export type ChiRole = { keyword: string; rate: number; label: string };
+
+// "Biên tập = 450 = MC + Kịch bản; Kỹ thuật = 300 = Kỹ thuật"; bad = segments that did not parse.
+export function parseChiRoles(value: string) {
+  const parts = value
+    .split(/[;\n]/)
+    .map((r) => r.trim())
+    .filter(Boolean);
+  const roles: ChiRole[] = [];
+  const bad: string[] = [];
+  for (const part of parts) {
+    const [keyword, rate, label] = part.split('=').map((x) => x.trim());
+    if (keyword && /^\d+$/.test(rate ?? '') && label) {
+      roles.push({ keyword, rate: Number(rate), label });
+    } else bad.push(part);
+  }
+  return { roles, bad };
+}
 
 const CONFIG_FORM_KEYS = (Object.keys(RESOURCES) as ResourceKey[]).filter(
   (k) => (RESOURCES[k] as Resource).group,
@@ -37,11 +58,6 @@ const CONFIG_FORM_KEYS = (Object.keys(RESOURCES) as ResourceKey[]).filter(
 export class Ncc8Service {
   private readonly logger = new Logger(Ncc8Service.name);
   private client: MezonClient;
-
-  // Confession form
-  private readonly CONFESSION_SAVE_BUTTON_ID = 'ncc8_confession_save_submit';
-  private readonly CONFESSION_CANCEL_BUTTON_ID = 'ncc8_confession_cancel';
-  private readonly CONFESSION_INPUT_ID = 'ncc8_confession_content_input';
 
   // Config form (admin)
   private readonly CONFIG_SAVE_BUTTON_ID = 'ncc8_cfg_save';
@@ -154,8 +170,15 @@ export class Ncc8Service {
         const shown = value && couple?.includes(value) ? `${value} 💕` : value;
         return `- ${title}: ${shown || 'Không có'}`;
       });
-      const lines = [`### Lịch làm việc NCC8 tuần này`, ...messages];
-      if (couple) lines.push('', getRandomCoupleLine(...couple));
+      const lines = [this.cfg.get('schedule_title'), ...messages];
+      if (couple) {
+        const line = pick(this.cfg.json<string[]>('couple_lines', []));
+        if (line)
+          lines.push(
+            '',
+            line.replace('{a}', couple[0]).replace('{b}', couple[1]),
+          );
+      }
       return lines.join('\n');
     }
 
@@ -169,33 +192,38 @@ export class Ncc8Service {
   ): Promise<{ text: string; warnings: string[] }> {
     const tab = this.tabName(month.year());
     const { titles, rows, dateOf } = await this.readTab(tab);
-    const colsOf = (re: RegExp) =>
-      titles.flatMap((t, i) => (re.test(t ?? '') ? [i] : []));
-    const btvCols = colsOf(/biên tập/i);
-    const ktvCols = colsOf(/kỹ thuật/i);
-    if (!btvCols.length && !ktvCols.length) {
+    const all = parseChiRoles(this.cfg.get('chi_roles')).roles;
+    const roles = all
+      .map((r) => ({
+        ...r,
+        cols: titles.flatMap((t, i) =>
+          (t ?? '').toLowerCase().includes(r.keyword.toLowerCase()) ? [i] : [],
+        ),
+      }))
+      .filter((r) => r.cols.length);
+    if (!roles.length) {
       throw new Error(
-        `Tab ${tab}: không thấy cột "Biên tập viên" / "Kỹ thuật viên" trong tiêu đề`,
+        `Tab ${tab}: không thấy cột nào khớp chi_roles (${all.map((r) => r.keyword).join(', ')})`,
       );
     }
 
-    const counts = new Map<string, { btv: number; ktv: number }>();
-    const add = (raw: string | undefined, role: 'btv' | 'ktv') => {
-      const name = raw?.trim();
-      if (!name) return;
-      const c = counts.get(name) ?? { btv: 0, ktv: 0 };
-      c[role]++;
-      counts.set(name, c);
-    };
     const monthRows = rows.filter((row) => dateOf(row).isSame(month, 'month'));
     if (!monthRows.length) {
       throw new Error(
         `Tab ${tab}: không có số nào trong tháng ${month.format('M/YYYY')}`,
       );
     }
+    const counts = new Map<string, number[]>();
     for (const row of monthRows) {
-      btvCols.forEach((i) => add(row[i], 'btv'));
-      ktvCols.forEach((i) => add(row[i], 'ktv'));
+      roles.forEach((r, ri) =>
+        r.cols.forEach((i) => {
+          const name = row[i]?.trim();
+          if (!name) return;
+          const c = counts.get(name) ?? roles.map(() => 0);
+          c[ri]++;
+          counts.set(name, c);
+        }),
+      );
     }
 
     const fullNames = new Map(
@@ -205,29 +233,27 @@ export class Ncc8Service {
         .map((pair) => pair.split('=').map((s) => s.trim()))
         .filter(([short, full]) => short && full) as [string, string][],
     );
-    const rateBtv = Number(this.cfg.get('rate_btv_k'));
-    const rateKtv = Number(this.cfg.get('rate_ktv_k'));
     const names = [
       ...[...fullNames.keys()].filter((n) => counts.has(n)),
       ...[...counts.keys()].filter((n) => !fullNames.has(n)),
     ];
 
     const lines = names.map((name, i) => {
-      const { btv, ktv } = counts.get(name);
-      const btvPart = btv
-        ? `(${btv * rateBtv}k/ ${btv} số) - MC + Kịch bản`
-        : '';
-      const ktvPart = ktv
-        ? `(${ktv * rateKtv}k/ ${ktv} số)${btv ? ' ' : ' - '}Kỹ thuật`
-        : '';
-      const detail = [btvPart, ktvPart].filter(Boolean).join(' + ');
+      const detail = roles
+        .map((r, ri) => ({ r, n: counts.get(name)[ri] }))
+        .filter((x) => x.n)
+        .map(
+          (x, k) =>
+            `(${x.n * x.r.rate}k/ ${x.n} số)${k ? ' ' : ' - '}${x.r.label}`,
+        )
+        .join(' + ');
       return `${i + 1}. ${fullNames.get(name) ?? name} ${detail}`;
     });
 
     const missing = names.filter((n) => !fullNames.has(n));
     return {
       text: [
-        `Em gửi lại danh sách những thành viên NCC8 nhận hỗ trợ tháng ${month.format('M/YYYY')} này ạ.`,
+        this.cfg.get('chi_intro').replace('{month}', month.format('M/YYYY')),
         ...lines,
       ].join('\n'),
       warnings: missing.length
@@ -287,122 +313,6 @@ export class Ncc8Service {
     await this.cfg.reset('schedule_message_id');
   }
 
-  async sendConfession(confessionContent: string) {
-    try {
-      const msg = confessionContent.trim();
-      if (!msg) return;
-
-      const messageContent =
-        `💌 New Confession:\n${msg}` +
-        '\n------------------THE END-----------------\n';
-
-      const content: ChannelMessageContent = {
-        mk: [{ type: EMarkdownType.PRE, s: 0, e: messageContent.length }],
-        t: messageContent,
-      };
-
-      return await (
-        await this.channel('ncc8_channel_id')
-      ).send(
-        content,
-        [],
-        [],
-        false,
-        false,
-        this.cfg.get('confession_topic_id'),
-      );
-    } catch (error) {
-      this.ncc8Log(error, 'Error sending confession message:');
-    }
-  }
-
-  async remindUploadNcc8Audio() {
-    try {
-      const content: ChannelMessageContent = {
-        t: this.cfg.get('upload_remind_text'),
-      };
-
-      const mentions: Array<ApiMessageMention> = [
-        {
-          username: 'here',
-        },
-      ];
-
-      return await (
-        await this.channel('audio_channel_id')
-      ).send(content, mentions, [], true);
-    } catch (error) {
-      this.ncc8Log(error, 'Error sending audio upload reminder:');
-    }
-  }
-
-  async remindRecordNcc8Audio() {
-    try {
-      const content: ChannelMessageContent = {
-        t: this.cfg.get('record_remind_text'),
-      };
-
-      const mentions: Array<ApiMessageMention> = [
-        {
-          username: 'here',
-        },
-      ];
-
-      return await (
-        await this.channel('ncc8_channel_id')
-      ).send(content, mentions, [], true);
-    } catch (error) {
-      this.ncc8Log(error, 'Error sending audio record reminder:');
-    }
-  }
-
-  async openConfessionForm(message: ChannelMessage) {
-    try {
-      const channel = await this.client.channels.fetch(message.channel_id);
-      const interactive = new InteractiveBuilder('NCC8 Confession')
-        .setDescription(
-          'Nơi bạn có thể gửi confession ẩn danh đến NCC8. Hãy chia sẻ những suy nghĩ, tâm sự của bạn nhé! ❤️',
-        )
-        .addInputField(
-          this.CONFESSION_INPUT_ID,
-          'Nội dung confession',
-          'Nhập confession của bạn tại đây...',
-          { textarea: true },
-        )
-        .build();
-
-      const components = new ButtonBuilder()
-        .addButton(
-          this.CONFESSION_SAVE_BUTTON_ID + '_' + message.id,
-          'Save',
-          EButtonMessageStyle.SUCCESS,
-        )
-        .addButton(
-          this.CONFESSION_CANCEL_BUTTON_ID + '_' + message.id,
-          'Cancel',
-          EButtonMessageStyle.DANGER,
-        )
-        .build();
-
-      const content: ChannelMessageContent = {
-        embed: [interactive],
-        components: [{ components }],
-      };
-
-      return await channel.sendEphemeral(
-        message.sender_id,
-        content,
-        message.id,
-      );
-    } catch (error) {
-      this.ncc8Log(error, 'Error opening confession form:');
-      throw error;
-    }
-  }
-
-  // ponytail: in-memory lock per form, single bot instance only; use Redis if scaled out
-  private readonly formsInFlight = new Set<string>();
-
   private readonly formTokens = new Map<string, string>();
   mintFormToken(userId: string) {
     const t = randomBytes(6).toString('hex');
@@ -410,6 +320,18 @@ export class Ncc8Service {
     return `${t}.`;
   }
 
+  // Button id prefix -> handler, used by the button listener.
+  routes(): [string, (p: MessageButtonClicked) => Promise<unknown>][] {
+    return [
+      [this.CONFIG_SAVE_BUTTON_ID, (p) => this.handleConfigFormSubmit(p)],
+      [this.CONFIG_CANCEL_BUTTON_ID, (p) => this.closeForm(p)],
+      [this.CONFIG_MENU_BUTTON_ID, (p) => this.handleConfigMenu(p)],
+      [this.CHI_CREATE_BUTTON_ID, (p) => this.handleChiFormSubmit(p)],
+      [this.CHI_CANCEL_BUTTON_ID, (p) => this.closeForm(p)],
+    ];
+  }
+
+  // Every form mints a token, so a click without one is forged or from a pre-restart form.
   verifyClick(payload: MessageButtonClicked): MessageButtonClicked | null {
     const m = /^([0-9a-f]{12})\.(.+)$/.exec(payload.button_id);
     if (m) {
@@ -422,67 +344,13 @@ export class Ncc8Service {
       }
       return { ...payload, button_id: m[2], user_id: owner };
     }
-    if (
-      [
-        this.CONFIG_SAVE_BUTTON_ID,
-        this.CONFIG_CANCEL_BUTTON_ID,
-        this.CONFIG_MENU_BUTTON_ID,
-        this.CHI_CREATE_BUTTON_ID,
-        this.CHI_CANCEL_BUTTON_ID,
-      ].some((id) => payload.button_id.startsWith(id))
-    ) {
-      this.logger.warn(
-        `[form] admin button without token button=${payload.button_id} user=${payload.user_id}`,
-      );
-      return null;
-    }
-    return payload;
+    this.logger.warn(
+      `[form] button without token button=${payload.button_id} user=${payload.user_id}`,
+    );
+    return null;
   }
 
-  async ncc8SubmitFormController(payload: MessageButtonClicked) {
-    // Form stays clickable until send + deleteEphemeral finish (SDK queues sends),
-    // so double-clicks arrive while the first click is still processing.
-    const tag = `button=${payload.button_id} form=${payload.message_id} user=${payload.user_id}`;
-    if (this.formsInFlight.has(payload.message_id)) {
-      this.logger.warn(`[form] duplicate click skipped ${tag}`);
-      return;
-    }
-    this.logger.log(`[form] click ${tag}`);
-    this.formsInFlight.add(payload.message_id);
-    const start = Date.now();
-    try {
-      return await this.routeFormButton(payload);
-    } finally {
-      this.formsInFlight.delete(payload.message_id);
-      this.logger.log(`[form] done in ${Date.now() - start}ms ${tag}`);
-    }
-  }
-
-  private routeFormButton(payload: MessageButtonClicked) {
-    if (payload.button_id.startsWith(this.CONFESSION_SAVE_BUTTON_ID)) {
-      return this.handleConfessionFormSubmit(payload);
-    }
-    if (payload.button_id.startsWith(this.CONFESSION_CANCEL_BUTTON_ID)) {
-      return this.handleConfessionFormCancel(payload);
-    }
-    if (payload.button_id.startsWith(this.CONFIG_SAVE_BUTTON_ID)) {
-      return this.handleConfigFormSubmit(payload);
-    }
-    if (payload.button_id.startsWith(this.CONFIG_CANCEL_BUTTON_ID)) {
-      return this.closeForm(payload);
-    }
-    if (payload.button_id.startsWith(this.CONFIG_MENU_BUTTON_ID)) {
-      return this.handleConfigMenu(payload);
-    }
-    if (payload.button_id.startsWith(this.CHI_CREATE_BUTTON_ID)) {
-      return this.handleChiFormSubmit(payload);
-    }
-    if (payload.button_id.startsWith(this.CHI_CANCEL_BUTTON_ID)) {
-      return this.closeForm(payload);
-    }
-  }
-
-  private async closeForm(payload: MessageButtonClicked) {
+  async closeForm(payload: MessageButtonClicked) {
     const channel = await this.client.channels.fetch(payload.channel_id);
     await channel.deleteEphemeral(payload.user_id, payload.message_id);
     return channel;
@@ -604,7 +472,7 @@ export class Ncc8Service {
     }
   }
 
-  private async handleConfigMenu(payload: MessageButtonClicked) {
+  async handleConfigMenu(payload: MessageButtonClicked) {
     if (!this.cfg.isAdmin(payload.user_id)) return;
     const parts = payload.button_id.split('_'); // ncc8_cfg_menu_<group>_<cmdMsgId>
     const cmdMsgId = parts.pop();
@@ -646,8 +514,11 @@ export class Ncc8Service {
             ? (/\/spreadsheets\/d\/([\w-]+)/.exec(raw)?.[1] ?? raw)
             : raw;
         if (value === this.cfg.get(key)) continue;
-        if (key.startsWith('rate_') && !/^\d+$/.test(value)) {
-          lines.push(`❌ ${key}: phải là số (nghìn đồng), chưa lưu`);
+        const badRoles = key === 'chi_roles' ? parseChiRoles(value) : null;
+        if (badRoles && (badRoles.bad.length || !badRoles.roles.length)) {
+          lines.push(
+            `❌ ${key}: sai dạng "${badRoles.bad.join('; ') || value}" (cần "từ khoá = số = nhãn"), chưa lưu`,
+          );
           continue;
         }
         if (
@@ -730,8 +601,8 @@ export class Ncc8Service {
       const channel = await this.client.channels.fetch(message.channel_id);
       const interactive = new InteractiveBuilder('NCC8 Req chi hỗ trợ')
         .setDescription(
-          'Bot đếm số mỗi người làm MC + Kịch bản / Kỹ thuật trong lịch tháng đó rồi tạo nội dung req chi. ' +
-            'Tên đầy đủ và đơn giá sửa trong *ncc8 config.',
+          'Bot đếm số mỗi người làm từng vai trò (chi_roles) trong lịch tháng đó rồi tạo nội dung req chi. ' +
+            'Vai trò, đơn giá, tên đầy đủ sửa trong *ncc8 config.',
         )
         .addInputField(this.CHI_MONTH_INPUT_ID, 'Tháng', 'Ví dụ: 10/2026', {
           defaultValue: args[0] ?? dayjs().format('M/YYYY'),
@@ -798,90 +669,6 @@ export class Ncc8Service {
       this.logger.log(`[chi] ${input} by=${payload.user_id}`);
     } catch (error) {
       this.ncc8Log(error, 'Error handling chi form submit:');
-    }
-  }
-
-  async handleConfessionFormSubmit(payload: MessageButtonClicked) {
-    try {
-      const data = this.extractConfessionText(payload);
-
-      if (!data.text) {
-        return;
-      }
-
-      await this.sendConfession(data.text);
-
-      const channel = await this.client.channels.fetch(payload.channel_id);
-      if (channel) {
-        await channel.deleteEphemeral(payload.user_id, payload.message_id);
-      }
-      const userMessage = await channel.messages.fetch(data.userMsgId);
-      if (userMessage) {
-        await userMessage.reply({
-          t: 'Confession của bạn đã được gửi thành công! Cảm ơn bạn đã chia sẻ ❤️',
-        });
-      }
-    } catch (error) {
-      this.ncc8Log(error, 'Error handling confession form submit:');
-    }
-  }
-
-  private extractConfessionText(payload: MessageButtonClicked): {
-    text: string;
-    userMsgId: string;
-  } {
-    const extraData = payload.extra_data;
-    const msgId = payload.button_id.split('_').pop();
-
-    if (!extraData) return { text: '', userMsgId: msgId };
-
-    try {
-      const parsed = JSON.parse(extraData);
-      if (typeof parsed === 'string')
-        return { text: parsed.trim(), userMsgId: msgId };
-
-      if (parsed && typeof parsed === 'object') {
-        if (typeof parsed[this.CONFESSION_INPUT_ID] === 'string') {
-          return {
-            text: parsed[this.CONFESSION_INPUT_ID].trim(),
-            userMsgId: msgId,
-          };
-        }
-
-        for (const value of Object.values(parsed)) {
-          if (typeof value === 'string' && value.trim()) {
-            return {
-              text: value.trim(),
-              userMsgId: msgId,
-            };
-          }
-        }
-      }
-    } catch {
-      return { text: extraData.trim(), userMsgId: msgId };
-    }
-
-    return { text: '', userMsgId: msgId };
-  }
-
-  async handleConfessionFormCancel(payload: MessageButtonClicked) {
-    try {
-      const data = this.extractConfessionText(payload);
-
-      const channel = await this.client.channels.fetch(payload.channel_id);
-
-      if (channel) {
-        await channel.deleteEphemeral(payload.user_id, payload.message_id);
-      }
-
-      const userMessage = await channel.messages.fetch(data.userMsgId);
-      if (userMessage) {
-        await userMessage.reply({
-          t: 'Confession của bạn đã được hủy. Nếu muốn chia sẻ lại, bạn có thể gửi confession mới nhé! ❤️',
-        });
-      }
-    } catch (error) {
-      this.ncc8Log(error, 'Error handling confession form cancel:');
     }
   }
 }

@@ -1,4 +1,5 @@
-import { SongRequestService } from '@app/services/song-request.service';
+import { FormsService } from '@app/services/forms.service';
+import { ReminderService } from '@app/services/reminder.service';
 import { InternalScheduleCommand } from '@app/command/ncc8';
 import { PingCommand } from '@app/command/ping.command';
 import { ClientConfigService } from '@app/config/client.config';
@@ -35,7 +36,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
     GoogleSheetsService,
     TasksService,
     Ncc8Service,
-    SongRequestService,
+    FormsService,
+    ReminderService,
     ResourceConfigService,
 
     // Listeners
