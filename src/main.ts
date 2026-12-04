@@ -23,4 +23,7 @@ async function bootstrap() {
     console.log(`Server listening on 0.0.0.0:${PORT}`);
   });
 }
-bootstrap();
+bootstrap().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

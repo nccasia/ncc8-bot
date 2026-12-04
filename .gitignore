@@ -1,0 +1,11 @@
+
+# Mezon cache
+/mezon-cache
+# systemd log
+bot.log
+
+# deps / build / secrets
+node_modules/
+dist/
+.env
+.yarn/install-state.gz

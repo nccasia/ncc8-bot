@@ -97,10 +97,3 @@ export const REQUEST_SUCCESS_REPLIES: string[] = [
   'Đã nhận và đóng dấu, gu này được xếp hạng có vô vàn chất riêng 🫶',
   'Sóng request đã đến nơi, chuẩn bị gặp nó ở dàn loa nha 🫡',
 ];
-
-export const getRandomRequestSuccessReply = (): string => {
-  const randomIndex = Math.floor(
-    Math.random() * REQUEST_SUCCESS_REPLIES.length,
-  );
-  return REQUEST_SUCCESS_REPLIES[randomIndex];
-};
