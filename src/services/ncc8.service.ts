@@ -155,6 +155,16 @@ export class Ncc8Service {
     }
   }
 
+  // Reply visible only to the sender of `message`.
+  async ephemeral(message: ChannelMessage, t: string) {
+    const channel = await this.client.channels.fetch(message.channel_id);
+    await channel.sendEphemeral(
+      message.sender_id,
+      { t, mk: [{ type: EMarkdownType.PRE, s: 0, e: t.length }] },
+      message.id,
+    );
+  }
+
   async canFetchChannel(channelId: string) {
     try {
       return !!(await this.client.channels.fetch(channelId));

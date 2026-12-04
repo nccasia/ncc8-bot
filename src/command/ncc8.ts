@@ -239,7 +239,7 @@ export class InternalScheduleCommand extends CommandMessage {
     );
   }
 
-  handleHelp(message: ChannelMessage) {
+  async handleHelp(message: ChannelMessage) {
     const isAdmin = this.cfg.isAdmin(message.sender_id);
     const inNcc8 = message.channel_id === this.cfg.get('ncc8_channel_id');
     const forms = this.forms
@@ -253,9 +253,10 @@ export class InternalScheduleCommand extends CommandMessage {
         (c) => (!c.admin || isAdmin) && (!c.ncc8Only || inNcc8 || isAdmin),
       )
       .map((c) => `*ncc8 ${c.usage}: ${c.desc}${c.admin ? ' - admin' : ''}`);
-    return this.reply(
-      ['**Available Commands:**', ...forms, ...builtins].join('\n') + '\n',
+    // Only the asker sees it, so help does not clutter the channel.
+    return this.ncc8Service.ephemeral(
       message,
+      ['**Available Commands:**', ...forms, ...builtins].join('\n'),
     );
   }
 }
