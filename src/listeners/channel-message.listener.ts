@@ -1,5 +1,4 @@
 import { ClientConfigService } from '@app/config/client.config';
-import { ReplyMezonMessage } from '@app/dtos/MezonReplyMessageDto';
 import { CommandService } from '@app/services/command.service';
 import { MessageQueue } from '@app/services/message-queue.service';
 import { MezonClientService } from '@app/services/mezon-client.service';
@@ -7,6 +6,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { ChannelMessage, Events, MezonClient } from 'mezon-sdk';
 import { ERROR_MESSAGES } from '@app/common/constants';
+import { replyMessageGenerate } from '@app/utils/message';
 
 @Injectable()
 export class EventListenerChannelMessage {
@@ -58,6 +58,15 @@ export class EventListenerChannelMessage {
       }
     } catch (error) {
       this.logger.error(ERROR_MESSAGES.CHANNEL_MESSAGE_PROCESSING, error);
+      const reason = error instanceof Error ? error.message : String(error);
+      this.messageQueue.addMessage({
+        ...replyMessageGenerate(
+          { messageContent: `⚠️ Lệnh bị lỗi: ${reason}\nThử lại sau ít phút.` },
+          msg,
+        ),
+        sender_id: msg.sender_id,
+        message_id: msg.message_id,
+      });
     }
   }
 }

@@ -1,8 +1,4 @@
-import {
-  APP_CONSTANTS,
-  ERROR_MESSAGES,
-  SUCCESS_MESSAGES,
-} from '@app/common/constants';
+import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '@app/common/constants';
 import {
   ReactMessageChannel,
   ReplyMezonMessage,
@@ -30,8 +26,13 @@ export class MezonClientService {
 
   async initializeClient(): Promise<void> {
     try {
-      const result = await this.client.login();
-      this.logger.log(SUCCESS_MESSAGES.CLIENT_AUTHENTICATED, result);
+      const result = await this.client.handleClientLogin().catch((error) => {
+        try {
+          this.client.closeSocket();
+        } catch {}
+        throw error;
+      });
+      this.logger.log(SUCCESS_MESSAGES.CLIENT_AUTHENTICATED);
       const data = JSON.parse(result);
       this.token = data?.token;
     } catch (error) {
