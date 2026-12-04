@@ -102,8 +102,57 @@ export class Ncc8Service {
     });
   }
 
-  private channel(key: ResourceKey) {
-    return this.client.channels.fetch(this.cfg.get(key));
+  // Send to a channel id; joins and retries once on "Must join channel before sending messages".
+  // The SDK has this retry, but it checks error.message while the server nests it in error.error.message.
+  // ponytail: reaches into SDK internals (socketManager); drop when the SDK matches the nested error.
+  async sendTo(
+    channelId: string,
+    content: ChannelMessageContent,
+    opts: {
+      mentions?: ApiMessageMention[];
+      here?: boolean;
+      topic?: string;
+    } = {},
+  ) {
+    const channel = await this.client.channels.fetch(channelId);
+    const send = () =>
+      channel.send(
+        content,
+        opts.mentions ?? [],
+        [],
+        !!opts.here,
+        false,
+        opts.topic || undefined,
+      );
+    try {
+      return await send();
+    } catch (error) {
+      const msg =
+        (error as { error?: { message?: string } })?.error?.message ?? '';
+      if (!msg.includes('Must join channel')) throw error;
+      const socket = (
+        this.client as unknown as {
+          socketManager: {
+            getSocket(): {
+              joinChat(
+                c: string,
+                ch: string,
+                t: number,
+                pub: boolean,
+              ): Promise<unknown>;
+            };
+          };
+        }
+      ).socketManager.getSocket();
+      await socket.joinChat(
+        channel.clan.id,
+        channel.id,
+        channel.channel_type,
+        !channel.is_private,
+      );
+      this.logger.log(`[send] joined channel ${channel.id}, retrying`);
+      return send();
+    }
   }
 
   async canFetchChannel(channelId: string) {
@@ -274,11 +323,14 @@ export class Ncc8Service {
       const content: ChannelMessageContent = {
         t: await this.buildWorkSchedule(),
       };
-      const channel = await this.channel('ncc8_channel_id');
-      const msg = await channel.send(content, this.SCHEDULE_MENTIONS, [], true);
+      const channelId = this.cfg.get('ncc8_channel_id');
+      const msg = await this.sendTo(channelId, content, {
+        mentions: this.SCHEDULE_MENTIONS,
+        here: true,
+      });
       await this.cfg.set(
         'schedule_message_id',
-        `${channel.id}/${msg.id}`,
+        `${channelId}/${msg.id}`,
         'bot',
       );
       return msg;

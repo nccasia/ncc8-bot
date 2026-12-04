@@ -262,15 +262,7 @@ export class FormsService implements OnApplicationBootstrap {
     );
     await channel.deleteEphemeral(p.user_id, p.message_id);
     try {
-      const target = await this.client.channels.fetch(def.channel);
-      await target.send(
-        post.content,
-        [],
-        [],
-        false,
-        false,
-        def.topic || undefined,
-      );
+      await this.ncc8.sendTo(def.channel, post.content, { topic: def.topic });
       this.logger.log(
         `[form] sent ${def.name} cmdMsg=${cmdMsgId} user=${p.user_id}`,
       );

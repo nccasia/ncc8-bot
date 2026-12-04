@@ -120,14 +120,14 @@ export class ReminderService implements OnApplicationBootstrap {
 
   async send(r: Reminder) {
     try {
-      const channel = await this.client.channels.fetch(r.channel);
-      await channel.send(
+      await this.ncc8.sendTo(
+        r.channel,
         { t: r.text },
-        r.here ? [{ username: 'here' }] : [],
-        [],
-        r.here,
-        false,
-        r.topic || undefined,
+        {
+          mentions: r.here ? [{ username: 'here' }] : [],
+          here: r.here,
+          topic: r.topic,
+        },
       );
     } catch (error) {
       this.ncc8.ncc8Log(error, `Error sending reminder #${r.id}:`, r.text);
