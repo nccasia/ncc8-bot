@@ -93,14 +93,17 @@ export class Ncc8Service {
         : e?.error?.message
           ? `${e.error.code} ${e.error.message}`
           : JSON.stringify(error);
-    this.clientService.sendMessageToUser({
-      userId: this.cfg.get('error_dm_user_id'),
-      textContent:
-        `⚠️ ${customMsg.replace(/:$/, '')}\n` +
-        `Lỗi: ${details}\n` +
-        `Lúc: ${dayjs().format('HH:mm DD/MM/YYYY')}` +
-        (pending ? `\n\nNội dung chưa gửi được:\n${pending}` : ''),
-    });
+    this.clientService
+      .sendMessageToUser({
+        userId: this.cfg.get('error_dm_user_id'),
+        textContent:
+          `⚠️ ${customMsg.replace(/:$/, '')}\n` +
+          `Lỗi: ${details}\n` +
+          `Lúc: ${dayjs().format('HH:mm DD/MM/YYYY')}` +
+          (pending ? `\n\nNội dung chưa gửi được:\n${pending}` : ''),
+      })
+      // An unhandled rejection here used to crash the bot (e.g. DM while offline).
+      .catch((e) => this.logger.error(`[log] error DM failed: ${e}`));
   }
 
   // Send to a channel id; joins and retries once on "Must join channel before sending messages".
@@ -344,6 +347,7 @@ export class Ncc8Service {
         `${channelId}/${msg.id}`,
         'bot',
       );
+      await this.cfg.set('schedule_sent_at', String(Date.now()), 'bot');
       return msg;
     } catch (error) {
       this.ncc8Log(error, 'Error sending work schedule:');

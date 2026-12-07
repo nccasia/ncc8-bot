@@ -109,6 +109,10 @@ export const RESOURCES = {
     desc: 'Tin lịch gần nhất bot đăng (channel/message), bot tự ghi',
     def: '',
   },
+  schedule_sent_at: {
+    desc: 'Lúc bot đăng lịch tuần gần nhất (ms), để đăng bù khi lỡ giờ; bot tự ghi',
+    def: '0',
+  },
 } satisfies Record<string, Resource>;
 
 export type ResourceKey = keyof typeof RESOURCES;
