@@ -4,6 +4,7 @@ import {
   ChannelMessage,
   ChannelMessageContent,
   EButtonMessageStyle,
+  EMarkdownType,
   InteractiveBuilder,
   MezonClient,
 } from 'mezon-sdk';
@@ -324,7 +325,16 @@ export class FormsService implements OnApplicationBootstrap {
     ]
       .filter(Boolean)
       .join('\n');
-    return { content: { embed: [embed] } as ChannelMessageContent, t };
+    // A lk_yt-marked link makes Mezon show its inline YouTube player above the embed.
+    const ytUrl = yt && `https://www.youtube.com/watch?v=${yt}`;
+    const content: ChannelMessageContent = ytUrl
+      ? {
+          t: ytUrl,
+          mk: [{ type: EMarkdownType.LINKYOUTUBE, s: 0, e: ytUrl.length }],
+          embed: [embed],
+        }
+      : { embed: [embed] };
+    return { content, t };
   }
 
   // ---------- admin: *ncc8 form ----------
