@@ -20,6 +20,7 @@ import {
   Resource,
   ResourceConfigService,
   ResourceKey,
+  describeCron,
   isValidCron,
 } from './resource-config.service';
 import * as dayjs from 'dayjs';
@@ -92,14 +93,17 @@ export class Ncc8Service {
         : e?.error?.message
           ? `${e.error.code} ${e.error.message}`
           : JSON.stringify(error);
-    this.clientService.sendMessageToUser({
-      userId: this.cfg.get('error_dm_user_id'),
-      textContent:
-        `⚠️ ${customMsg.replace(/:$/, '')}\n` +
-        `Lỗi: ${details}\n` +
-        `Lúc: ${dayjs().format('HH:mm DD/MM/YYYY')}` +
-        (pending ? `\n\nNội dung chưa gửi được:\n${pending}` : ''),
-    });
+    this.clientService
+      .sendMessageToUser({
+        userId: this.cfg.get('error_dm_user_id'),
+        textContent:
+          `⚠️ ${customMsg.replace(/:$/, '')}\n` +
+          `Lỗi: ${details}\n` +
+          `Lúc: ${dayjs().format('HH:mm DD/MM/YYYY')}` +
+          (pending ? `\n\nNội dung chưa gửi được:\n${pending}` : ''),
+      })
+      // An unhandled rejection here used to crash the bot (e.g. DM while offline).
+      .catch((e) => this.logger.error(`[log] error DM failed: ${e}`));
   }
 
   // Send to a channel id; joins and retries once on "Must join channel before sending messages".
@@ -343,6 +347,7 @@ export class Ncc8Service {
         `${channelId}/${msg.id}`,
         'bot',
       );
+      await this.cfg.set('schedule_sent_at', String(Date.now()), 'bot');
       return msg;
     } catch (error) {
       this.ncc8Log(error, 'Error sending work schedule:');
@@ -507,7 +512,10 @@ export class Ncc8Service {
             defaultValue: prefill[key] ?? this.cfg.get(key),
             textarea: (RESOURCES[key] as Resource).textarea ?? false,
           },
-          `${RESOURCES[key].desc} · ${o ? `đã đổi bởi ${o.updated_by}` : 'mặc định'}`,
+          `${RESOURCES[key].desc} · ${o ? `đã đổi bởi ${o.updated_by}` : 'mặc định'}` +
+            (key.endsWith('_cron')
+              ? `\nHiện tại: ${describeCron(this.cfg.get(key))}`
+              : ''),
         );
       }
       const components = new ButtonBuilder()
@@ -615,7 +623,10 @@ export class Ncc8Service {
         }
         await this.cfg.set(key, value, by);
         this.logger.log(`[config] set ${key}=${value} by=${payload.user_id}`);
-        lines.push(`✅ ${key} = ${value}`);
+        lines.push(
+          `✅ ${key} = ${value}` +
+            (key.endsWith('_cron') ? `\n   → ${describeCron(value)}` : ''),
+        );
         sheetChanged ||= key.startsWith('sheet_');
       }
 

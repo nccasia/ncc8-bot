@@ -4,6 +4,7 @@ import {
   ChannelMessage,
   ChannelMessageContent,
   EButtonMessageStyle,
+  EMarkdownType,
   InteractiveBuilder,
   MezonClient,
 } from 'mezon-sdk';
@@ -48,6 +49,8 @@ export const RESERVED = [
   'form',
   'remind',
   'text',
+  'on',
+  'off',
 ];
 
 const NAME_RE = /^[a-z0-9-]+$/;
@@ -239,6 +242,14 @@ export class FormsService implements OnApplicationBootstrap {
       return;
     }
 
+    // Switched off after the form was opened: keep the form so the typed content is not lost.
+    const off = this.cfg.offNotice(def.name);
+    if (off) {
+      return cmd
+        ? cmd.reply({ t: off })
+        : channel.sendEphemeral(p.user_id, { t: off }, cmdMsgId);
+    }
+
     const values = await this.readValues(p, def, cmd?.content?.t);
     const missing = def.fields
       .filter((f) => f.required && !values[f.id])
@@ -324,7 +335,16 @@ export class FormsService implements OnApplicationBootstrap {
     ]
       .filter(Boolean)
       .join('\n');
-    return { content: { embed: [embed] } as ChannelMessageContent, t };
+    // A lk_yt-marked link makes Mezon show its inline YouTube player above the embed.
+    const ytUrl = yt && `https://www.youtube.com/watch?v=${yt}`;
+    const content: ChannelMessageContent = ytUrl
+      ? {
+          t: ytUrl,
+          mk: [{ type: EMarkdownType.LINKYOUTUBE, s: 0, e: ytUrl.length }],
+          embed: [embed],
+        }
+      : { embed: [embed] };
+    return { content, t };
   }
 
   // ---------- admin: *ncc8 form ----------
@@ -349,6 +369,8 @@ export class FormsService implements OnApplicationBootstrap {
       forms.filter((f) => f.name !== name),
       by,
     );
+    if (this.cfg.offNotice(name))
+      await this.cfg.setDisabled(name, undefined, by);
     return `🗑️ Đã xoá form ${name}.`;
   }
 
@@ -557,6 +579,11 @@ export class FormsService implements OnApplicationBootstrap {
       old ? forms.map((f) => (f === old ? def : f)) : [...forms, def],
       by,
     );
+    const offReason = old && this.cfg.disabled()[old.name];
+    if (offReason && old.name !== name) {
+      await this.cfg.setDisabled(name, offReason, by);
+      await this.cfg.setDisabled(old.name, undefined, by);
+    }
     this.logger.log(`[form] ${old ? 'edit' : 'add'} ${name} by=${p.user_id}`);
     await channel.deleteEphemeral(p.user_id, p.message_id);
     const cmd = await channel.messages.fetch(cmdMsgId).catch(() => null);
