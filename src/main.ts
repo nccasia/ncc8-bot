@@ -1,6 +1,11 @@
 import * as dotenv from 'dotenv';
 dotenv.config();
 
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'net';
+// The database is ~250ms away, right at Node's default 250ms limit per address,
+// so connections failed at random with AggregateError [ETIMEDOUT].
+setDefaultAutoSelectFamilyAttemptTimeout(5000);
+
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '@app/app.module';
 import { BotGateway } from '@app/gateway/bot.gateway';
