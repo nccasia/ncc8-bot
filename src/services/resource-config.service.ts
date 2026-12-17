@@ -101,6 +101,10 @@ export const RESOURCES = {
     desc: 'Form người dùng (*ncc8 form)',
     def: '',
   },
+  disabled_commands: {
+    desc: 'Lệnh đang tắt kèm lý do (*ncc8 off / on)',
+    def: '{}',
+  },
   couple_lines: {
     desc: 'Câu chúc khi vợ chồng cùng lên sóng (*ncc8 text couple_lines)',
     def: JSON.stringify(COUPLE_LINES),
@@ -238,6 +242,25 @@ export class ResourceConfigService implements OnModuleInit {
 
   setJson(key: ResourceKey, value: unknown, updatedBy: string) {
     return this.set(key, JSON.stringify(value), updatedBy);
+  }
+
+  // Commands switched off by admin: command name -> reason shown to users.
+  disabled() {
+    return this.json<Record<string, string>>('disabled_commands', {});
+  }
+
+  // Public notice when the command is off, undefined when it is on.
+  offNotice(name: string): string | undefined {
+    const reason = this.disabled()[name];
+    return reason && `⛔ *ncc8 ${name} đang tạm tắt.\nLý do: ${reason}`;
+  }
+
+  // No reason = switch the command back on.
+  async setDisabled(name: string, reason: string | undefined, by: string) {
+    const off = this.disabled();
+    if (reason) off[name] = reason;
+    else delete off[name];
+    await this.setJson('disabled_commands', off, by);
   }
 
   getOverride(key: ResourceKey) {

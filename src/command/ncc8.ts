@@ -30,6 +30,7 @@ export class InternalScheduleCommand extends CommandMessage {
     desc: string;
     admin?: boolean;
     ncc8Only?: boolean;
+    canDisable?: boolean;
     run: (args: string[], message: ChannelMessage) => unknown;
   }[] = [
     {
@@ -37,6 +38,7 @@ export class InternalScheduleCommand extends CommandMessage {
       usage: 'schedule [view | sync | delete]',
       desc: 'Đăng / xem / cập nhật / xoá tin lịch tuần (sync, delete: admin)',
       ncc8Only: true,
+      canDisable: true,
       run: (args, m) => this.handleSchedule(args[0], m),
     },
     {
@@ -76,6 +78,20 @@ export class InternalScheduleCommand extends CommandMessage {
         this.reply(await this.forms.text(args, await this.username(m)), m),
     },
     {
+      name: 'off',
+      usage: 'off [<lệnh> <lý do>]',
+      desc: 'Tắt lệnh của user, ai gõ sẽ thấy lý do (để trống: xem lệnh đang tắt)',
+      admin: true,
+      run: (args, m) => this.handleOff(args, m),
+    },
+    {
+      name: 'on',
+      usage: 'on <lệnh>',
+      desc: 'Bật lại lệnh đã tắt',
+      admin: true,
+      run: (args, m) => this.handleOn(args, m),
+    },
+    {
       name: 'help',
       usage: 'help',
       desc: 'Hiển thị trợ giúp',
@@ -94,14 +110,87 @@ export class InternalScheduleCommand extends CommandMessage {
           message,
         );
       }
+      // Admins can still fix or remove the posted schedule while the command is off.
+      const adminAction =
+        ['sync', 'delete'].includes(rest[0]) &&
+        this.cfg.isAdmin(message.sender_id);
+      const off = cmd.canDisable && !adminAction && this.cfg.offNotice(name);
+      if (off)
+        return this.replyMessageGenerate({ messageContent: off }, message);
       return cmd.run(rest, message);
     }
     const form = name && this.forms.find(name);
+    const off = form && this.cfg.offNotice(form.name);
+    if (off) return this.replyMessageGenerate({ messageContent: off }, message);
     if (form) await this.forms.open(form, message, rest);
   }
 
   private async username(message: ChannelMessage) {
     return message.username || message.sender_id;
+  }
+
+  // Canonical name of a command admins may switch off: user-facing built-ins and forms.
+  private switchable(name = '') {
+    const key = name.toLowerCase();
+    return (
+      this.commands.find((c) => c.canDisable && c.name === key)?.name ??
+      this.forms.find(key)?.name
+    );
+  }
+
+  private unknownCommand(name: string | undefined, message: ChannelMessage) {
+    const names = [
+      ...this.commands.filter((c) => c.canDisable),
+      ...this.forms.list(),
+    ].map((c) => c.name);
+    return this.reply(
+      `Không có lệnh "${name ?? ''}" để bật/tắt. Các lệnh: ${names.join(', ')}`,
+      message,
+    );
+  }
+
+  private async handleOff([name, ...words]: string[], message: ChannelMessage) {
+    if (!name) {
+      const off = Object.entries(this.cfg.disabled());
+      return this.reply(
+        (off.length
+          ? off.map(([n, r]) => `⛔ ${n}: ${r}`).join('\n')
+          : 'Không có lệnh nào đang tắt.') +
+          '\n\n*ncc8 off <lệnh> <lý do>   tắt\n*ncc8 on <lệnh>            bật lại',
+        message,
+      );
+    }
+    const key = this.switchable(name);
+    if (!key) return this.unknownCommand(name, message);
+    const reason = words.join(' ').trim();
+    if (!reason) {
+      return this.reply(
+        `⚠️ Cần lý do để mọi người biết: *ncc8 off ${key} <lý do>`,
+        message,
+      );
+    }
+    await this.cfg.setDisabled(key, reason, await this.username(message));
+    this.logger.log(`[off] ${key} by=${message.sender_id}`);
+    return this.replyMessageGenerate(
+      { messageContent: this.cfg.offNotice(key) },
+      message,
+    );
+  }
+
+  private async handleOn([name]: string[], message: ChannelMessage) {
+    const key = this.switchable(name);
+    if (!key) return this.unknownCommand(name, message);
+    if (!this.cfg.offNotice(key)) {
+      return this.reply(`*ncc8 ${key} đang bật sẵn rồi.`, message);
+    }
+    await this.cfg.setDisabled(key, undefined, await this.username(message));
+    this.logger.log(`[on] ${key} by=${message.sender_id}`);
+    return this.replyMessageGenerate(
+      {
+        messageContent: `✅ *ncc8 ${key} đã bật lại, mọi người dùng được rồi.`,
+      },
+      message,
+    );
   }
 
   private async handleRemind([action, id]: string[], message: ChannelMessage) {
@@ -242,17 +331,22 @@ export class InternalScheduleCommand extends CommandMessage {
   async handleHelp(message: ChannelMessage) {
     const isAdmin = this.cfg.isAdmin(message.sender_id);
     const inNcc8 = message.channel_id === this.cfg.get('ncc8_channel_id');
+    const status = (name: string) =>
+      this.cfg.offNotice(name) ? ' ⛔ đang tắt' : '';
     const forms = this.forms
       .list()
       .map(
         (f) =>
-          `*ncc8 ${f.name}: ${f.title}${f.aliases.length ? ` (hoặc ${f.aliases.join(', ')})` : ''}`,
+          `*ncc8 ${f.name}: ${f.title}${f.aliases.length ? ` (hoặc ${f.aliases.join(', ')})` : ''}${status(f.name)}`,
       );
     const builtins = this.commands
       .filter(
         (c) => (!c.admin || isAdmin) && (!c.ncc8Only || inNcc8 || isAdmin),
       )
-      .map((c) => `*ncc8 ${c.usage}: ${c.desc}${c.admin ? ' - admin' : ''}`);
+      .map(
+        (c) =>
+          `*ncc8 ${c.usage}: ${c.desc}${c.admin ? ' - admin' : ''}${status(c.name)}`,
+      );
     // Only the asker sees it, so help does not clutter the channel.
     return this.ncc8Service.ephemeral(
       message,
